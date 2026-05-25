@@ -8,7 +8,7 @@
 import SwiftUI
 
 struct SelectOutputView: View {
-    @State private var viewModel = SelectOutputViewModel()
+    @Bindable var viewModel: SelectOutputViewModel
 
     var body: some View {
         Picker("Choose Audio Device", selection: $viewModel.selectedAudioDevice)
@@ -18,11 +18,11 @@ struct SelectOutputView: View {
                     .tag(Optional(device.id))
             }
         }.onAppear {
-            viewModel.getOutputAudioDevices()
+            viewModel.loadDevices()
         }
     }
 }
 
 #Preview {
-    SelectOutputView()
+//    SelectOutputView()
 }
