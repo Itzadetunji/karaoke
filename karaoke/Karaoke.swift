@@ -7,18 +7,16 @@
 
 import SwiftUI
 
-struct ContentView: View {
+struct Karaoke: View {
     var body: some View {
         VStack {
-            Image(systemName: "globe")
-                .imageScale(.large)
-                .foregroundStyle(.tint)
-            Text("Hello, world!")
+            SelectOutputView()
         }
         .padding()
+        .frame(width: 450, height: 200)
     }
 }
 
 #Preview {
-    ContentView()
+    Karaoke()
 }

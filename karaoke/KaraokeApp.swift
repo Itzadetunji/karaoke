@@ -8,10 +8,11 @@
 import SwiftUI
 
 @main
-struct karaokeApp: App {
+struct KaraokeApp: App {
     var body: some Scene {
         WindowGroup {
-            ContentView()
-        }
+            Karaoke()
+        }.defaultSize(width: 450, height: 200)
+            .windowResizability(.contentSize)
     }
 }
