@@ -10,15 +10,19 @@ import SwiftUI
 struct SelectOutputView: View {
     @Bindable var viewModel: SelectOutputViewModel
 
+    
     var body: some View {
-        Picker("Choose Audio Device", selection: $viewModel.selectedAudioDevice)
-        {
-            ForEach(viewModel.audioDevices) { device in
-                Text(device.name)
-                    .tag(Optional(device.id))
+        VStack(alignment: .leading, spacing: 12) {
+            Picker("Choose Audio Device", selection: $viewModel.selectedAudioDevice) {
+                ForEach(viewModel.audioDevices) { device in
+                    Text(device.name)
+                        .tag(Optional(device.id))
+                }
             }
-        }.onAppear {
-            viewModel.loadDevices()
+
+            Text(viewModel.passthroughStatus)
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 }

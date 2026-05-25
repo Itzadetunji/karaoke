@@ -10,6 +10,7 @@ import CoreAudio
 @Observable
 final class SelectOutputViewModel {
     var isAudioPermissionGranted = false
+    var passthroughStatus: String = "Waiting for microphone permission…"
 
     var audioDevices: [AudioDevice] = []
     var selectedAudioDevice: AudioObjectID? {
@@ -24,28 +25,52 @@ final class SelectOutputViewModel {
     func loadDevices() {
         getOutputAudioDevices()
         blackholeInputID = findBlackholeInputDevice()
+
+        if blackholeInputID == nil {
+            passthroughStatus = "BlackHole not found. Install BlackHole 2ch and set your apps to output to it."
+        } else if audioDevices.isEmpty {
+            passthroughStatus = "No output devices found."
+        } else if selectedAudioDevice == nil {
+            selectedAudioDevice = audioDevices.first?.id
+            passthroughStatus = "Select an output device."
+        }
     }
 
     func updatePassthrough() {
         guard isAudioPermissionGranted else { return }
 
-        guard let input = blackholeInputID,
-            let output = selectedAudioDevice
-        else {
+        guard let input = blackholeInputID else {
             passthrough.stop()
+            passthroughStatus = "BlackHole input not found."
+            return
+        }
+
+        guard let output = selectedAudioDevice else {
+            passthrough.stop()
+            passthroughStatus = "Select an output device."
+            return
+        }
+
+        if output == input {
+            passthrough.stop()
+            passthroughStatus = "Output must be different from BlackHole."
             return
         }
 
         passthrough.stop()
         do {
             try passthrough.start(inputDeviceID: input, outputDeviceID: output)
+            let outputName = audioDevices.first(where: { $0.id == output })?.name ?? "output"
+            passthroughStatus = "Routing BlackHole → \(outputName)"
         } catch {
-            print("Passthrough failed: \(error)")
+            passthroughStatus = "Passthrough failed: \(error.localizedDescription)"
+            print("Passthrough failed: \(error.localizedDescription)")
         }
     }
 
     func stopPassthrough() {
         passthrough.stop()
+        passthroughStatus = "Stopped."
     }
 
     func getOutputAudioDevices() {
@@ -80,8 +105,6 @@ final class SelectOutputViewModel {
         )
 
         for device in deviceIDs {
-
-            // 🔥 OUTPUT FILTER (inline, no helper)
             var streamAddress = AudioObjectPropertyAddress(
                 mSelector: kAudioDevicePropertyStreamConfiguration,
                 mScope: kAudioObjectPropertyScopeOutput,
@@ -127,9 +150,7 @@ final class SelectOutputViewModel {
             let totalChannels = buffers.reduce(0) { $0 + $1.mNumberChannels }
 
             guard totalChannels > 0 else { continue }
-            // ✅ END OUTPUT FILTER
 
-            // Get device name
             var name: CFString = "" as CFString
             var nameSize = UInt32(MemoryLayout<CFString>.size)
 
@@ -148,11 +169,14 @@ final class SelectOutputViewModel {
                 &name
             )
 
-            if status == noErr {
-                result.append(
-                    AudioDevice(id: device, name: name as String)
-                )
-            }
+            guard status == noErr else { continue }
+
+            let deviceName = name as String
+            guard !deviceName.localizedCaseInsensitiveContains("blackhole") else { continue }
+
+            result.append(
+                AudioDevice(id: device, name: deviceName)
+            )
         }
 
         self.audioDevices = result
@@ -187,10 +211,9 @@ final class SelectOutputViewModel {
         )
 
         for device in deviceIDs {
-            // Must have input channels
             var streamAddress = AudioObjectPropertyAddress(
                 mSelector: kAudioDevicePropertyStreamConfiguration,
-                mScope: kAudioObjectPropertyScopeInput,  // input, not output
+                mScope: kAudioObjectPropertyScopeInput,
                 mElement: kAudioObjectPropertyElementMain
             )
 
@@ -234,7 +257,6 @@ final class SelectOutputViewModel {
             let totalChannels = buffers.reduce(0) { $0 + $1.mNumberChannels }
             guard totalChannels > 0 else { continue }
 
-            // Get device name
             var name: CFString = "" as CFString
             var nameSize = UInt32(MemoryLayout<CFString>.size)
             var nameAddress = AudioObjectPropertyAddress(
@@ -256,7 +278,8 @@ final class SelectOutputViewModel {
                 continue
             }
 
-            if (name as String) == "BlackHole 2ch" {
+            let deviceName = name as String
+            if deviceName.localizedCaseInsensitiveContains("blackhole") {
                 return device
             }
         }
