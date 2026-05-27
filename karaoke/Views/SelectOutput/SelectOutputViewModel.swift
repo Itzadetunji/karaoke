@@ -19,6 +19,19 @@ final class SelectOutputViewModel {
         }
     }
 
+    var vocalRemovalMode: VocalRemovalMode = .sideChannel {
+        didSet {
+            passthrough.setVocalRemovalMode(vocalRemovalMode)
+            refreshStatusMessage()
+        }
+    }
+
+    var outputGain: Float = 1.0 {
+        didSet {
+            passthrough.setOutputGain(outputGain)
+        }
+    }
+
     private let passthrough = AudioPassthrough()
     private var blackholeInputID: AudioObjectID?
 
@@ -57,14 +70,25 @@ final class SelectOutputViewModel {
             return
         }
 
+        passthrough.setVocalRemovalMode(vocalRemovalMode)
+        passthrough.setOutputGain(outputGain)
         passthrough.stop()
         do {
             try passthrough.start(inputDeviceID: input, outputDeviceID: output)
-            let outputName = audioDevices.first(where: { $0.id == output })?.name ?? "output"
-            passthroughStatus = "Routing BlackHole → \(outputName)"
+            refreshStatusMessage(outputDeviceID: output)
         } catch {
             passthroughStatus = "Passthrough failed: \(error.localizedDescription)"
             print("Passthrough failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func refreshStatusMessage(outputDeviceID: AudioObjectID? = nil) {
+        let output = outputDeviceID ?? selectedAudioDevice
+        let outputName = audioDevices.first(where: { $0.id == output })?.name ?? "output"
+        let modeLabel = vocalRemovalMode == .off ? "passthrough" : vocalRemovalMode.label
+        passthroughStatus = "BlackHole → \(outputName) (\(modeLabel))"
+        if vocalRemovalMode != .off {
+            passthroughStatus += ". Listen only on the selected output — disable other devices in Multi-Output if you still hear dry vocals."
         }
     }
 

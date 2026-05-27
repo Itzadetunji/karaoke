@@ -10,10 +10,25 @@ import AVFoundation
 import CoreAudio
 import Foundation
 
+/// Built-in boost for karaoke modes — side channel is ~half the energy of the original mix.
+private let karaokeMakeupGain: Float = 2.0
+
 final class AudioPassthrough {
     private var inputUnit: AudioUnit?
     private var outputUnit: AudioUnit?
     private var state: PassthroughState?
+    var vocalRemovalMode: VocalRemovalMode = .sideChannel
+    var outputGain: Float = 1.0
+
+    func setVocalRemovalMode(_ mode: VocalRemovalMode) {
+        vocalRemovalMode = mode
+        state?.vocalRemovalMode = mode
+    }
+
+    func setOutputGain(_ gain: Float) {
+        outputGain = max(0.25, min(gain, 4.0))
+        state?.outputGain = outputGain
+    }
 
     func start(inputDeviceID: AudioObjectID, outputDeviceID: AudioObjectID) throws {
         guard inputDeviceID != kAudioObjectUnknown, outputDeviceID != kAudioObjectUnknown else {
@@ -45,6 +60,8 @@ final class AudioPassthrough {
 
         let clientFormat = makeClientFormat(sampleRate: sampleRate, channels: channelCount)
         let passthroughState = PassthroughState(channels: Int(channelCount))
+        passthroughState.vocalRemovalMode = vocalRemovalMode
+        passthroughState.outputGain = outputGain
         state = passthroughState
 
         let input = try makeHALUnit()
@@ -57,12 +74,14 @@ final class AudioPassthrough {
         try configureInputUnit(
             input,
             deviceID: inputDeviceID,
-            clientFormat: clientFormat
+            clientFormat: clientFormat,
+            state: passthroughState
         )
         try configureOutputUnit(
             output,
             deviceID: outputDeviceID,
-            clientFormat: clientFormat
+            clientFormat: clientFormat,
+            state: passthroughState
         )
 
         try throwIfError(AudioUnitInitialize(input))
@@ -108,67 +127,47 @@ final class AudioPassthrough {
         var unit: AudioComponentInstance?
         try throwIfError(AudioComponentInstanceNew(component, &unit))
 
-        guard let audioUnit = unit else {
-            throw PassthroughError.componentNotFound
-        }
-
+        guard let audioUnit = unit else { throw PassthroughError.componentNotFound }
         return audioUnit
     }
 
     private func configureInputUnit(
         _ unit: AudioUnit,
         deviceID: AudioObjectID,
-        clientFormat: AudioStreamBasicDescription
+        clientFormat: AudioStreamBasicDescription,
+        state: PassthroughState
     ) throws {
         var enableIO: UInt32 = 1
         try throwIfError(
             AudioUnitSetProperty(
-                unit,
-                kAudioOutputUnitProperty_EnableIO,
-                kAudioUnitScope_Input,
-                1,
-                &enableIO,
-                UInt32(MemoryLayout<UInt32>.size)
+                unit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1,
+                &enableIO, UInt32(MemoryLayout<UInt32>.size)
             )
         )
 
         enableIO = 0
         try throwIfError(
             AudioUnitSetProperty(
-                unit,
-                kAudioOutputUnitProperty_EnableIO,
-                kAudioUnitScope_Output,
-                0,
-                &enableIO,
-                UInt32(MemoryLayout<UInt32>.size)
+                unit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Output, 0,
+                &enableIO, UInt32(MemoryLayout<UInt32>.size)
             )
         )
 
         var device = deviceID
         try throwIfError(
             AudioUnitSetProperty(
-                unit,
-                kAudioOutputUnitProperty_CurrentDevice,
-                kAudioUnitScope_Global,
-                0,
-                &device,
-                UInt32(MemoryLayout<AudioObjectID>.size)
+                unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                &device, UInt32(MemoryLayout<AudioObjectID>.size)
             )
         )
 
         var format = clientFormat
         try throwIfError(
             AudioUnitSetProperty(
-                unit,
-                kAudioUnitProperty_StreamFormat,
-                kAudioUnitScope_Output,
-                1,
-                &format,
-                UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+                unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1,
+                &format, UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
             )
         )
-
-        guard let state else { throw PassthroughError.missingState }
 
         var callback = AURenderCallbackStruct(
             inputProc: inputCallback,
@@ -177,12 +176,8 @@ final class AudioPassthrough {
 
         try throwIfError(
             AudioUnitSetProperty(
-                unit,
-                kAudioOutputUnitProperty_SetInputCallback,
-                kAudioUnitScope_Global,
-                0,
-                &callback,
-                UInt32(MemoryLayout<AURenderCallbackStruct>.size)
+                unit, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, 0,
+                &callback, UInt32(MemoryLayout<AURenderCallbackStruct>.size)
             )
         )
     }
@@ -190,57 +185,40 @@ final class AudioPassthrough {
     private func configureOutputUnit(
         _ unit: AudioUnit,
         deviceID: AudioObjectID,
-        clientFormat: AudioStreamBasicDescription
+        clientFormat: AudioStreamBasicDescription,
+        state: PassthroughState
     ) throws {
         var enableIO: UInt32 = 1
         try throwIfError(
             AudioUnitSetProperty(
-                unit,
-                kAudioOutputUnitProperty_EnableIO,
-                kAudioUnitScope_Output,
-                0,
-                &enableIO,
-                UInt32(MemoryLayout<UInt32>.size)
+                unit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Output, 0,
+                &enableIO, UInt32(MemoryLayout<UInt32>.size)
             )
         )
 
         enableIO = 0
         try throwIfError(
             AudioUnitSetProperty(
-                unit,
-                kAudioOutputUnitProperty_EnableIO,
-                kAudioUnitScope_Input,
-                1,
-                &enableIO,
-                UInt32(MemoryLayout<UInt32>.size)
+                unit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1,
+                &enableIO, UInt32(MemoryLayout<UInt32>.size)
             )
         )
 
         var device = deviceID
         try throwIfError(
             AudioUnitSetProperty(
-                unit,
-                kAudioOutputUnitProperty_CurrentDevice,
-                kAudioUnitScope_Global,
-                0,
-                &device,
-                UInt32(MemoryLayout<AudioObjectID>.size)
+                unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                &device, UInt32(MemoryLayout<AudioObjectID>.size)
             )
         )
 
         var format = clientFormat
         try throwIfError(
             AudioUnitSetProperty(
-                unit,
-                kAudioUnitProperty_StreamFormat,
-                kAudioUnitScope_Input,
-                0,
-                &format,
-                UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+                unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0,
+                &format, UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
             )
         )
-
-        guard let state else { throw PassthroughError.missingState }
 
         var callback = AURenderCallbackStruct(
             inputProc: outputCallback,
@@ -249,12 +227,8 @@ final class AudioPassthrough {
 
         try throwIfError(
             AudioUnitSetProperty(
-                unit,
-                kAudioUnitProperty_SetRenderCallback,
-                kAudioUnitScope_Input,
-                0,
-                &callback,
-                UInt32(MemoryLayout<AURenderCallbackStruct>.size)
+                unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0,
+                &callback, UInt32(MemoryLayout<AURenderCallbackStruct>.size)
             )
         )
     }
@@ -286,7 +260,15 @@ private func inputCallback(
     guard status == noErr else { return status }
 
     let buffers = UnsafeMutableAudioBufferListPointer(state.captureBufferList.unsafeMutablePointer)
-    state.ringBuffer.write(buffers: buffers, frameCount: Int(inNumberFrames))
+    let frameCount = Int(inNumberFrames)
+
+    state.ringBuffer.write(
+        from: buffers,
+        frameCount: frameCount,
+        mode: state.vocalRemovalMode,
+        outputGain: state.outputGain
+    )
+
     return noErr
 }
 
@@ -302,8 +284,59 @@ private func outputCallback(
 
     let state = Unmanaged<PassthroughState>.fromOpaque(inRefCon).takeUnretainedValue()
     let buffers = UnsafeMutableAudioBufferListPointer(ioData)
-    state.ringBuffer.read(into: buffers, frameCount: Int(inNumberFrames))
+    let frameCount = Int(inNumberFrames)
+    state.ringBuffer.read(into: buffers, frameCount: frameCount)
+
+    if buffers.count >= 2, buffers[0].mNumberChannels == 1 {
+        syncBufferSizes(buffers, frames: frameCount, channelsPerBuffer: 1)
+    } else if buffers.count > 0 {
+        syncBufferSizes(
+            buffers,
+            frames: frameCount,
+            channelsPerBuffer: Int(buffers[0].mNumberChannels)
+        )
+    }
     return noErr
+}
+
+// MARK: - DSP
+
+private func processStereoSample(
+    left: Float,
+    right: Float,
+    mode: VocalRemovalMode
+) -> (Float, Float) {
+    switch mode {
+    case .off:
+        return (left, right)
+
+    case .sideChannel, .leftMinusRight:
+        let side = left - right
+        return (side, side)
+
+    case .rightMinusLeft:
+        let side = right - left
+        return (side, side)
+
+    case .stereoSides:
+        let mid = (left + right) * 0.5
+        return (left - mid, right - mid)
+    }
+}
+
+private func effectiveGain(mode: VocalRemovalMode, outputGain: Float) -> Float {
+    outputGain * (mode.usesKaraokeProcessing ? karaokeMakeupGain : 1.0)
+}
+
+private func syncBufferSizes(
+    _ buffers: UnsafeMutableAudioBufferListPointer,
+    frames: Int,
+    channelsPerBuffer: Int = 1
+) {
+    let byteSize = UInt32(frames * channelsPerBuffer * MemoryLayout<Float>.size)
+    for index in 0..<buffers.count {
+        buffers[index].mDataByteSize = byteSize
+    }
 }
 
 // MARK: - Helpers
@@ -321,7 +354,8 @@ private func makeClientFormat(
     var format = AudioStreamBasicDescription()
     format.mSampleRate = sampleRate
     format.mFormatID = kAudioFormatLinearPCM
-    format.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved
+    format.mFormatFlags =
+        kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved
     format.mBytesPerPacket = 4
     format.mFramesPerPacket = 1
     format.mBytesPerFrame = 4
@@ -343,14 +377,7 @@ private func deviceStreamFormat(
 
     var format = AudioStreamBasicDescription()
     var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-    let status = AudioObjectGetPropertyData(
-        deviceID,
-        &address,
-        0,
-        nil,
-        &size,
-        &format
-    )
+    let status = AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &format)
     guard status == noErr else {
         throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
     }
@@ -363,10 +390,125 @@ private final class PassthroughState: @unchecked Sendable {
     var inputUnit: AudioUnit?
     let ringBuffer: AudioRingBuffer
     let captureBufferList: AudioBufferListStorage
+    var vocalRemovalMode: VocalRemovalMode = .off
+    var outputGain: Float = 1.0
 
     init(channels: Int, maxFrames: UInt32 = 4096) {
-        ringBuffer = AudioRingBuffer(channels: channels, capacityFrames: 16_384)
+        ringBuffer = AudioRingBuffer(channels: channels, capacityFrames: 32_768)
         captureBufferList = AudioBufferListStorage(channels: channels, capacityFrames: maxFrames)
+    }
+}
+
+private final class AudioRingBuffer: @unchecked Sendable {
+    private let channelCount: Int
+    private let capacityFrames: Int
+    private var storage: [Float]
+    private var writeFrame = 0
+    private var readFrame = 0
+    private var lastSample = (left: Float(0), right: Float(0))
+    private let lock = NSLock()
+
+    init(channels: Int, capacityFrames: Int) {
+        channelCount = max(channels, 2)
+        self.capacityFrames = capacityFrames
+        storage = Array(repeating: 0, count: capacityFrames * channelCount)
+    }
+
+    func write(
+        from buffers: UnsafeMutableAudioBufferListPointer,
+        frameCount: Int,
+        mode: VocalRemovalMode,
+        outputGain: Float
+    ) {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let gain = effectiveGain(mode: mode, outputGain: outputGain)
+
+        if buffers.count >= 2,
+           buffers[0].mNumberChannels == 1,
+           buffers[1].mNumberChannels == 1,
+           let left = buffers[0].mData?.assumingMemoryBound(to: Float.self),
+           let right = buffers[1].mData?.assumingMemoryBound(to: Float.self)
+        {
+            for frame in 0..<frameCount {
+                let (outL, outR) = processStereoSample(left: left[frame], right: right[frame], mode: mode)
+                store(left: outL * gain, right: outR * gain)
+            }
+            return
+        }
+
+        if buffers[0].mNumberChannels >= 2,
+           let data = buffers[0].mData?.assumingMemoryBound(to: Float.self)
+        {
+            let channels = Int(buffers[0].mNumberChannels)
+            for frame in 0..<frameCount {
+                let base = frame * channels
+                let (outL, outR) = processStereoSample(left: data[base], right: data[base + 1], mode: mode)
+                store(left: outL * gain, right: outR * gain)
+            }
+        }
+    }
+
+    private func store(left: Float, right: Float) {
+        let slot = writeFrame % capacityFrames
+        storage[(slot * channelCount) + 0] = left
+        if channelCount > 1 {
+            storage[(slot * channelCount) + 1] = right
+        }
+        lastSample = (left, right)
+        writeFrame &+= 1
+    }
+
+    func read(into buffers: UnsafeMutableAudioBufferListPointer, frameCount: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let available = writeFrame - readFrame
+
+        for frame in 0..<frameCount {
+            let left: Float
+            let right: Float
+
+            if frame < available {
+                let slot = readFrame % capacityFrames
+                left = storage[(slot * channelCount) + 0]
+                right = channelCount > 1 ? storage[(slot * channelCount) + 1] : left
+                readFrame &+= 1
+                lastSample = (left, right)
+            } else {
+                left = lastSample.left
+                right = lastSample.right
+            }
+
+            writeSample(left: left, right: right, to: buffers, frame: frame)
+        }
+    }
+
+    private func writeSample(
+        left: Float,
+        right: Float,
+        to buffers: UnsafeMutableAudioBufferListPointer,
+        frame: Int
+    ) {
+        if buffers.count >= 2,
+           buffers[0].mNumberChannels == 1,
+           buffers[1].mNumberChannels == 1,
+           let dstL = buffers[0].mData?.assumingMemoryBound(to: Float.self),
+           let dstR = buffers[1].mData?.assumingMemoryBound(to: Float.self)
+        {
+            dstL[frame] = left
+            dstR[frame] = right
+            return
+        }
+
+        if buffers[0].mNumberChannels >= 2,
+           let data = buffers[0].mData?.assumingMemoryBound(to: Float.self)
+        {
+            let base = frame * Int(buffers[0].mNumberChannels)
+            data[base] = left
+            data[base + 1] = right
+        }
     }
 }
 
@@ -377,7 +519,8 @@ private final class AudioBufferListStorage {
     var unsafeMutablePointer: UnsafeMutablePointer<AudioBufferList> { listPointer }
 
     init(channels: Int, capacityFrames: UInt32) {
-        let listSize = MemoryLayout<AudioBufferList>.size
+        let listSize =
+            MemoryLayout<AudioBufferList>.size
             + max(0, channels - 1) * MemoryLayout<AudioBuffer>.size
         let raw = UnsafeMutableRawPointer.allocate(
             byteCount: listSize,
@@ -402,67 +545,8 @@ private final class AudioBufferListStorage {
     }
 
     deinit {
-        for data in channelData {
-            data.deallocate()
-        }
+        for data in channelData { data.deallocate() }
         listPointer.deallocate()
-    }
-}
-
-private final class AudioRingBuffer: @unchecked Sendable {
-    private let channelCount: Int
-    private let capacityFrames: Int
-    private var storage: [Float]
-    private var writeFrame = 0
-    private var readFrame = 0
-    private let lock = NSLock()
-
-    init(channels: Int, capacityFrames: Int) {
-        channelCount = channels
-        self.capacityFrames = capacityFrames
-        storage = Array(repeating: 0, count: capacityFrames * channels)
-    }
-
-    func write(buffers: UnsafeMutableAudioBufferListPointer, frameCount: Int) {
-        lock.lock()
-        defer { lock.unlock() }
-
-        for frame in 0..<frameCount {
-            let slot = writeFrame % capacityFrames
-            for channel in 0..<min(channelCount, buffers.count) {
-                guard let data = buffers[channel].mData else { continue }
-                let sample = data.assumingMemoryBound(to: Float.self)[frame]
-                storage[(slot * channelCount) + channel] = sample
-            }
-            writeFrame &+= 1
-        }
-    }
-
-    func read(into buffers: UnsafeMutableAudioBufferListPointer, frameCount: Int) {
-        lock.lock()
-        defer { lock.unlock() }
-
-        let available = writeFrame - readFrame
-
-        for frame in 0..<frameCount {
-            let sampleFrame: Int
-            if frame < available {
-                sampleFrame = readFrame % capacityFrames
-                readFrame &+= 1
-            } else {
-                sampleFrame = -1
-            }
-
-            for channel in 0..<buffers.count {
-                guard let data = buffers[channel].mData else { continue }
-                let destination = data.assumingMemoryBound(to: Float.self)
-                if sampleFrame >= 0, channel < channelCount {
-                    destination[frame] = storage[(sampleFrame * channelCount) + channel]
-                } else {
-                    destination[frame] = 0
-                }
-            }
-        }
     }
 }
 
@@ -474,14 +558,34 @@ private enum PassthroughError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidDevice:
-            "Invalid audio device ID."
-        case .componentNotFound:
-            "Could not find the HAL audio unit."
-        case .missingState:
-            "Passthrough state was not initialized."
-        case .invalidFormat(let detail):
-            "Could not read a valid format (\(detail))."
+        case .invalidDevice: "Invalid audio device ID."
+        case .componentNotFound: "Could not find the HAL audio unit."
+        case .missingState: "Passthrough state was not initialized."
+        case .invalidFormat(let detail): "Could not read a valid format (\(detail))."
+        }
+    }
+}
+
+enum VocalRemovalMode: String, CaseIterable, Identifiable, Equatable {
+    case off
+    case sideChannel
+    case leftMinusRight
+    case rightMinusLeft
+    case stereoSides
+
+    var id: String { rawValue }
+
+    var usesKaraokeProcessing: Bool {
+        self != .off
+    }
+
+    var label: String {
+        switch self {
+        case .off: "Off (passthrough)"
+        case .sideChannel: "Karaoke (M/S)"
+        case .leftMinusRight: "L − R"
+        case .rightMinusLeft: "R − L"
+        case .stereoSides: "Stereo sides"
         }
     }
 }

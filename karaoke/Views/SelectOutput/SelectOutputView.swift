@@ -20,6 +20,20 @@ struct SelectOutputView: View {
                 }
             }
 
+            Picker("Vocal removal", selection: $viewModel.vocalRemovalMode) {
+                ForEach(VocalRemovalMode.allCases) { mode in
+                    Text(mode.label).tag(mode)
+                }
+            }
+
+            HStack {
+                Text("Volume")
+                Slider(value: $viewModel.outputGain, in: 0.25...4.0)
+                Text(String(format: "%.1f×", viewModel.outputGain))
+                    .monospacedDigit()
+                    .frame(width: 36, alignment: .trailing)
+            }
+
             Text(viewModel.passthroughStatus)
                 .font(.caption)
                 .foregroundStyle(.secondary)

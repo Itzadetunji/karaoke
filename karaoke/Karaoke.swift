@@ -16,7 +16,7 @@ struct Karaoke: View {
             SelectOutputView(viewModel: viewModel)
         }
         .padding()
-        .frame(width: 450, height: 240)
+        .frame(width: 450, height: 340)
         .task {
             await requestAudioPermission()
         }
